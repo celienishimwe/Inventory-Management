@@ -62,6 +62,8 @@ export interface OrganizationSettings {
   allowNegativeStock?: boolean;
   requirePurchaseApproval?: boolean;
   requireSeparationOfDuties?: boolean;
+  salesTaxRate?: string;
+  maxSalesDiscountPercent?: string;
   phone?: string;
   email?: string;
   taxNumber?: string;
@@ -71,6 +73,7 @@ export interface OrganizationSettings {
 export interface Category {
   id: string;
   name: string;
+  parentId?: string | null;
   description?: string;
   createdAt: string;
   updatedAt: string;
@@ -100,9 +103,12 @@ export interface Product {
   unit?: Unit;
   purchaseCost?: string;
   costPrice?: string;
-  sellingPrice: string;
+  sellingPrice?: string;
   wholesalePrice?: string;
   reorderLevel: number | string;
+  minimumStock?: string;
+  maximumStock?: string | null;
+  trackingMode?: 'NONE' | 'BATCH' | 'SERIAL' | 'EXPIRY' | 'BATCH_EXPIRY';
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -147,6 +153,7 @@ export interface Customer {
 export interface Warehouse {
   id: string;
   name: string;
+  code: string;
   address?: string;
   locations: WarehouseLocation[];
   createdAt: string;
@@ -166,6 +173,7 @@ export interface InventoryBalance {
   warehouseId: string;
   warehouse: Warehouse;
   locationId: string;
+  location?: WarehouseLocation;
   onHand: string;
   reserved: string;
   available: string;
@@ -176,13 +184,27 @@ export interface InventoryMovement {
   type: string;
   productId: string;
   product?: Product;
+  warehouseId?: string;
+  warehouse?: Warehouse;
+  locationId?: string;
+  location?: WarehouseLocation;
   quantity: string;
+  unitCost?: string;
+  reason?: string;
   reference?: string;
   createdAt: string;
 }
 
 // ─── Purchase Orders ─────────────────────────────────────────────────────────
-export type PurchaseOrderStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | 'RECEIVED';
+export type PurchaseOrderStatus =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'APPROVED'
+  | 'PARTIALLY_RECEIVED'
+  | 'FULLY_RECEIVED'
+  | 'CANCELLED'
+  | 'REJECTED'
+  | 'CLOSED';
 
 export interface PurchaseOrderLine {
   id: string;
@@ -190,26 +212,48 @@ export interface PurchaseOrderLine {
   product?: Product;
   quantity: string;
   unitCost: string;
-  totalCost: string;
+  totalCost?: string;
+  receivedQuantity?: string;
 }
 
 export interface PurchaseOrder {
   id: string;
-  referenceNumber: string;
+  referenceNumber?: string;
   supplierId: string;
   supplier?: Supplier;
   status: PurchaseOrderStatus;
-  orderType: 'LOCAL' | 'IMPORT';
-  lines: PurchaseOrderLine[];
-  subtotal: string;
-  totalAmount: string;
+  warehouseId?: string;
+  warehouse?: Warehouse;
+  orderType?: 'LOCAL' | 'IMPORT';
+  procurementType?: 'LOCAL' | 'IMPORT';
+  lines?: PurchaseOrderLine[];
+  items?: PurchaseOrderLine[];
+  subtotal?: string;
+  totalAmount?: string;
   notes?: string;
+  expectedAt?: string;
+  currency?: string;
+  exchangeRate?: string;
+  freightCost?: string;
+  customsCost?: string;
+  insuranceCost?: string;
+  otherLandedCost?: string;
+  originCountry?: string;
+  shipmentReference?: string;
+  incoterm?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 // ─── Sales Orders ────────────────────────────────────────────────────────────
-export type SalesOrderStatus = 'DRAFT' | 'CONFIRMED' | 'RESERVED' | 'DISPATCHED' | 'CANCELLED';
+export type SalesOrderStatus =
+  | 'DRAFT'
+  | 'CONFIRMED'
+  | 'RESERVED'
+  | 'PARTIALLY_FULFILLED'
+  | 'FULFILLED'
+  | 'COMPLETED'
+  | 'CANCELLED';
 
 export interface SalesOrderLine {
   id: string;
@@ -218,6 +262,10 @@ export interface SalesOrderLine {
   quantity: string;
   unitPrice: string;
   totalPrice: string;
+  reservedQuantity?: string;
+  dispatchedQuantity?: string;
+  fulfilledQuantity?: string;
+  remainingQuantity?: string;
 }
 
 export interface SalesOrder {
@@ -230,14 +278,54 @@ export interface SalesOrder {
   status: SalesOrderStatus;
   lines: SalesOrderLine[];
   subtotal: string;
+  taxRate?: string;
+  taxAmount?: string;
+  discountPercent?: string;
+  discountAmount?: string;
   totalAmount: string;
+  currency?: string;
   notes?: string;
+  deliveryAddress?: string;
+  estimatedDeliveryAt?: string;
   createdAt: string;
   updatedAt: string;
 }
 
+export interface CustomerPayment {
+  id: string;
+  salesOrderId: string;
+  amount: string;
+  method: string;
+  reference?: string;
+  createdAt: string;
+}
+
+export type DeliveryStatus = 'IN_TRANSIT' | 'DELIVERED' | 'FAILED';
+
+export interface Delivery {
+  id: string;
+  salesOrderId: string;
+  status: DeliveryStatus;
+  deliveryAddress?: string;
+  carrier?: string;
+  driverName?: string;
+  driverPhone?: string;
+  trackingReference?: string;
+  estimatedDeliveryAt?: string;
+  proofOfDelivery?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 // ─── Transfers ───────────────────────────────────────────────────────────────
-export type TransferStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'IN_TRANSIT' | 'RECEIVED' | 'CANCELLED';
+export type TransferStatus =
+  | 'DRAFT'
+  | 'SUBMITTED'
+  | 'APPROVED'
+  | 'IN_TRANSIT'
+  | 'PARTIALLY_RECEIVED'
+  | 'RECEIVED'
+  | 'CANCELLED';
 
 export interface Transfer {
   id: string;
@@ -248,6 +336,7 @@ export interface Transfer {
   destinationWarehouse?: Warehouse;
   status: TransferStatus;
   lines: TransferLine[];
+  items?: TransferLine[];
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -259,10 +348,11 @@ export interface TransferLine {
   product?: Product;
   quantity: string;
   receivedQuantity?: string;
+  remainingQuantity?: string;
 }
 
 // ─── Returns ─────────────────────────────────────────────────────────────────
-export type ReturnStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'POSTED' | 'CANCELLED';
+export type ReturnStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'POSTED' | 'CANCELLED' | 'REVERSED';
 export type ReturnType = 'CUSTOMER' | 'SUPPLIER';
 
 export interface Return {
@@ -271,6 +361,13 @@ export interface Return {
   type: ReturnType;
   status: ReturnStatus;
   lines: ReturnLine[];
+  items?: ReturnLine[];
+  warehouseId?: string;
+  warehouse?: Warehouse;
+  salesOrderId?: string;
+  purchaseOrderId?: string;
+  salesOrder?: SalesOrder;
+  purchaseOrder?: PurchaseOrder;
   reason?: string;
   createdAt: string;
   updatedAt: string;
@@ -280,17 +377,22 @@ export interface ReturnLine {
   id: string;
   productId: string;
   product?: Product;
+  locationId?: string;
+  location?: WarehouseLocation;
   quantity: string;
 }
 
 // ─── Adjustment Requests ─────────────────────────────────────────────────────
-export type AdjustmentStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'POSTED' | 'CANCELLED';
+export type AdjustmentStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'POSTED' | 'CANCELLED' | 'REVERSED';
 
 export interface AdjustmentRequest {
   id: string;
   referenceNumber: string;
   status: AdjustmentStatus;
   lines: AdjustmentLine[];
+  items?: AdjustmentLine[];
+  warehouseId?: string;
+  warehouse?: Warehouse;
   reason: string;
   createdAt: string;
   updatedAt: string;
@@ -300,20 +402,62 @@ export interface AdjustmentLine {
   id: string;
   productId: string;
   product?: Product;
+  locationId?: string;
+  location?: WarehouseLocation;
   delta: string;
+}
+
+// ─── Stock Counts ────────────────────────────────────────────────────────────
+export type StockCountStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'POSTED';
+
+export interface StockCountLine {
+  id: string;
+  productId: string;
+  product?: Product;
+  locationId: string;
+  location?: WarehouseLocation;
+  systemQuantity?: string;
+  systemOnHand?: string;
+  expectedQuantity?: string;
+  countedQuantity?: string | null;
+  discrepancy?: string;
+  delta?: string;
+  variance?: string;
+}
+
+export interface StockCount {
+  id: string;
+  referenceNumber?: string;
+  warehouseId: string;
+  warehouse?: Warehouse;
+  status: StockCountStatus;
+  reason: string;
+  lines?: StockCountLine[];
+  items?: StockCountLine[];
+  createdAt: string;
+  updatedAt?: string;
 }
 
 // ─── Dashboard ───────────────────────────────────────────────────────────────
 export interface DashboardData {
-  totalProducts: number;
-  totalOrders: number;
-  totalStock: number;
-  outOfStock: number;
-  totalCustomers: number;
-  inventoryValue: string;
-  lowStockItems: number;
-  pendingPurchaseOrders: number;
-  pendingSalesOrders: number;
+  totalProducts?: number;
+  totalWarehouses?: number;
+  totalOrders?: number;
+  totalSalesOrders?: number;
+  openOrders?: number;
+  totalStock?: number;
+  availableQuantity?: string | number;
+  outOfStock?: number;
+  totalCustomers?: number;
+  inventoryValue?: string;
+  currency?: string;
+  baseCurrency?: string;
+  lowStockItems?: number;
+  lowStockCount?: number;
+  pendingPurchaseOrders?: number;
+  pendingSalesOrders?: number;
+  inTransitDeliveries?: number;
+  overdueDeliveries?: number;
   recentSalesOrders?: SalesOrder[];
   recentPurchaseOrders?: PurchaseOrder[];
 }
@@ -323,20 +467,26 @@ export interface Role {
   id: string;
   name: string;
   description?: string;
+  duties: string[];
   permissions: string[];
-  isCustom: boolean;
-  createdAt: string;
+  isCustom?: boolean;
+  isSystem?: boolean;
+  createdAt?: string;
 }
+
+export type OrgUserStatus = 'ACTIVE' | 'SUSPENDED' | 'INVITED';
 
 export interface OrgUser {
   id: string;
   email: string;
-  firstName: string;
-  lastName: string;
-  roleId: string;
+  fullName?: string;
+  firstName?: string;
+  lastName?: string;
+  roleId?: string;
   role?: Role;
-  status: 'ACTIVE' | 'INACTIVE';
-  createdAt: string;
+  status: OrgUserStatus;
+  isOwner?: boolean;
+  createdAt?: string;
 }
 
 // ─── Audit ───────────────────────────────────────────────────────────────────
@@ -347,6 +497,7 @@ export interface AuditLog {
   entityId: string;
   userId: string;
   userEmail?: string;
+  actorName?: string;
   changes?: Record<string, unknown>;
   createdAt: string;
 }
@@ -356,6 +507,12 @@ export interface InventoryValuationItem {
   productId: string;
   product: Product;
   onHand: string;
+  reserved?: string;
+  available?: string;
+  warehouseId?: string;
+  warehouse?: Warehouse;
+  locationId?: string;
+  location?: WarehouseLocation;
   averageCost: string;
   totalValue: string;
 }
@@ -366,18 +523,34 @@ export interface LowStockItem {
   warehouseId: string;
   warehouse: Warehouse;
   available: string;
-  reorderLevel: number;
+  onHand?: string;
+  reserved?: string;
+  locationId?: string;
+  location?: WarehouseLocation;
+  reorderLevel: number | string;
 }
 
 export interface GoodsReceipt {
   id: string;
   purchaseOrderId: string;
+  purchaseOrder?: PurchaseOrder;
   status: 'DRAFT' | 'POSTED';
-  lines: GoodsReceiptLine[];
-  createdAt: string;
+  lines?: GoodsReceiptLine[];
+  items?: GoodsReceiptLine[];
+  invoiceNumber?: string;
+  deliveryNote?: string;
+  createdAt?: string;
+  receivedAt?: string;
 }
 
 export interface GoodsReceiptLine {
-  productId: string;
+  id?: string;
+  purchaseOrderItemId?: string;
+  productId?: string;
+  product?: Product;
   quantity: string;
+  unitCost?: string;
+  locationId?: string;
+  batchNumber?: string;
+  expiryDate?: string;
 }

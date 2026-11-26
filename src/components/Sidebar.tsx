@@ -156,6 +156,9 @@ export default function Sidebar() {
               <NavLink to="/inventory/balances" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} style={{ fontSize: 12.5, padding: '7px 12px' }}>
                 Stock Balances
               </NavLink>
+              <NavLink to="/inventory/stock-counts" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} style={{ fontSize: 12.5, padding: '7px 12px' }}>
+                Stock Counts
+              </NavLink>
               <NavLink to="/inventory/movements" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} style={{ fontSize: 12.5, padding: '7px 12px' }}>
                 Movements Ledger
               </NavLink>
@@ -205,6 +208,9 @@ export default function Sidebar() {
               </NavLink>
               <NavLink to="/reports/deliveries" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} style={{ fontSize: 12.5, padding: '7px 12px' }}>
                 Deliveries
+              </NavLink>
+              <NavLink to="/sales-orders?view=outstanding" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} style={{ fontSize: 12.5, padding: '7px 12px' }}>
+                Customer Outstanding
               </NavLink>
               <NavLink to="/reports/imports" className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`} style={{ fontSize: 12.5, padding: '7px 12px' }}>
                 Imports POs

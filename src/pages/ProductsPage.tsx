@@ -3,7 +3,7 @@ import DashboardLayout from '../components/DashboardLayout';
 import DataTable from '../components/DataTable';
 import Modal from '../components/Modal';
 import ConfirmModal from '../components/ConfirmModal';
-import { Plus, Search, Edit2, Trash2, Package, RefreshCw, Tag } from 'lucide-react';
+import { Plus, Search, Edit2, Trash2, Package, RefreshCw, Tag, Eye } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'react-toastify';
 import api from '../lib/api';
@@ -15,12 +15,21 @@ interface ProductForm {
   sku?: string;
   barcode?: string;
   description?: string;
+  brand?: string;
   categoryId?: string;
   unitId: string;
   costPrice?: string;
-  sellingPrice: string;
+  sellingPrice?: string;
+  wholesalePrice?: string;
   reorderLevel?: string;
+  minimumStock?: string;
+  maximumStock?: string;
+  trackingMode: NonNullable<Product['trackingMode']>;
 }
+
+const PAGE_SIZE = 20;
+const decimalMoneyPattern = /^\d{1,16}(?:\.\d{1,4})?$/;
+const decimalQuantityPattern = /^\d{1,16}(?:\.\d{1,3})?$/;
 
 // ── Error helpers ──────────────────────────────────────────────────────────────
 function extractErrorMessage(err: any, fallback: string): string {
@@ -50,7 +59,18 @@ export default function ProductsPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [activeFilter, setActiveFilter] = useState('');
+  const [sortBy, setSortBy] = useState('');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
+  const [totalItems, setTotalItems] = useState<number | null>(null);
+  const [barcodeSearch, setBarcodeSearch] = useState('');
+  const [lookingUpBarcode, setLookingUpBarcode] = useState(false);
+  const [showDetailModal, setShowDetailModal] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [viewingProduct, setViewingProduct] = useState<Product | null>(null);
 
   // Modal state
   const [showModal, setShowModal] = useState(false);
@@ -58,26 +78,51 @@ export default function ProductsPage() {
   const [productToArchive, setProductToArchive] = useState<Product | null>(null);
   const [archiving, setArchiving] = useState(false);
 
-  const { register, handleSubmit, reset, setError, formState: { errors } } = useForm<ProductForm>();
+  const { register, handleSubmit, reset, setError, formState: { errors } } = useForm<ProductForm>({
+    defaultValues: {
+      name: '',
+      sku: '',
+      barcode: '',
+      description: '',
+      brand: '',
+      categoryId: '',
+      unitId: '',
+      costPrice: '',
+      sellingPrice: '',
+      wholesalePrice: '',
+      reorderLevel: '0',
+      minimumStock: '0',
+      maximumStock: '',
+      trackingMode: 'NONE',
+    },
+  });
 
   // ── 1. GET /products ──────────────────────────────────────────────────────────
-  // Swagger uses `pageSize` (not `limit`). Sending `limit` causes 400.
-  // Empty `search=""` can also cause backend validation failures — omit when blank.
   const fetchProducts = useCallback(async () => {
     setLoading(true);
     try {
-      const params: Record<string, any> = { page, pageSize: 20 };
+      const params: Record<string, string | number> = { page, pageSize: PAGE_SIZE };
       if (search.trim()) params.search = search.trim();
+      if (categoryFilter) params.categoryId = categoryFilter;
+      if (activeFilter) params.active = activeFilter;
+      if (sortBy) {
+        params.sortBy = sortBy;
+        params.sortOrder = sortOrder;
+      }
 
       const { data } = await api.get('/products', { params });
-      const list: Product[] = data?.data?.data ?? data?.data ?? data ?? [];
+      const result = data?.data ?? data;
+      const list: Product[] = Array.isArray(result) ? result : result?.data ?? [];
+      const meta = data?.meta ?? result?.meta;
       setProducts(Array.isArray(list) ? list : []);
+      setTotalPages(Number.isInteger(meta?.totalPages) ? meta.totalPages : null);
+      setTotalItems(Number.isInteger(meta?.totalItems) ? meta.totalItems : null);
     } catch (err: any) {
       toast.error(extractErrorMessage(err, 'Failed to load products'));
     } finally {
       setLoading(false);
     }
-  }, [search, page]);
+  }, [search, categoryFilter, activeFilter, sortBy, sortOrder, page]);
 
   useEffect(() => {
     fetchProducts();
@@ -91,7 +136,7 @@ export default function ProductsPage() {
         const list = Array.isArray(data) ? data : data?.data?.data ?? data?.data ?? [];
         setCategories(Array.isArray(list) ? list : []);
       })
-      .catch(() => {});
+      .catch((err) => toast.error(extractErrorMessage(err, 'Failed to load product categories')));
 
     api
       .get('/units')
@@ -99,7 +144,7 @@ export default function ProductsPage() {
         const list = Array.isArray(data) ? data : data?.data?.data ?? data?.data ?? [];
         setUnits(Array.isArray(list) ? list : []);
       })
-      .catch(() => {});
+      .catch((err) => toast.error(extractErrorMessage(err, 'Failed to load units of measure')));
   }, []);
 
   // ── 2. Open modals ────────────────────────────────────────────────────────────
@@ -110,11 +155,16 @@ export default function ProductsPage() {
       sku: '',
       barcode: '',
       description: '',
+      brand: '',
       categoryId: '',
       unitId: units[0]?.id || '',
       costPrice: '',
       sellingPrice: '',
+      wholesalePrice: '',
       reorderLevel: '0',
+      minimumStock: '0',
+      maximumStock: '',
+      trackingMode: 'NONE',
     });
     setShowModal(true);
   };
@@ -126,53 +176,97 @@ export default function ProductsPage() {
       sku: p.sku ?? '',
       barcode: p.barcode ?? '',
       description: p.description ?? '',
+      brand: p.brand ?? '',
       categoryId: p.categoryId ?? '',
       unitId: p.unitId ?? '',
       costPrice: String(p.purchaseCost ?? p.costPrice ?? ''),
       sellingPrice: String(p.sellingPrice ?? ''),
+      wholesalePrice: String(p.wholesalePrice ?? ''),
       reorderLevel: String(p.reorderLevel ?? '0'),
+      minimumStock: String(p.minimumStock ?? '0'),
+      maximumStock: p.maximumStock ?? '',
+      trackingMode: p.trackingMode ?? 'NONE',
     });
     setShowModal(true);
   };
 
-  // ── 3. POST /products & PATCH /products/{id} ──────────────────────────────────
-  // Backend OpenAPI Schema (ProductInput / ProductUpdate):
-  //   • required: ["name", "unitId"]
-  //   • additionalProperties: false (rejects unknown keys like "costPrice")
-  //   • purchaseCost: DecimalMoney string (^\d{1,16}(\.\d{1,4})?$)
-  //   • sellingPrice: DecimalMoney string (^\d{1,16}(\.\d{1,4})?$)
-  //   • reorderLevel: string (e.g. "0" or "5.000")
+  const openProductDetails = async (product: Product) => {
+    setViewingProduct(product);
+    setShowDetailModal(true);
+    setLoadingDetail(true);
+    try {
+      const { data } = await api.get(`/products/${product.id}`);
+      const detail = data?.data?.product ?? data?.data ?? data;
+      if (detail?.id) {
+        setViewingProduct(detail);
+      }
+    } catch (err: any) {
+      toast.error(extractErrorMessage(err, 'Could not load product details'));
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
+  const lookupBarcode = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const barcode = barcodeSearch.trim();
+    if (!barcode) {
+      toast.error('Enter a barcode to search');
+      return;
+    }
+
+    setLookingUpBarcode(true);
+    try {
+      const { data } = await api.get(`/products/barcode/${encodeURIComponent(barcode)}`);
+      const product = data?.data?.product ?? data?.data ?? data;
+      if (!product?.id) {
+        throw new Error('The server returned an invalid product response.');
+      }
+      setViewingProduct(product);
+      setShowDetailModal(true);
+    } catch (err: any) {
+      toast.error(extractErrorMessage(err, 'Could not find a product with that barcode'));
+    } finally {
+      setLookingUpBarcode(false);
+    }
+  };
+
   const onSubmit = async (form: ProductForm) => {
     setSubmitting(true);
 
-    const payload: Record<string, any> = {
+    const payload: Record<string, string | null> = {
       name: form.name.trim(),
       unitId: form.unitId,
+      trackingMode: form.trackingMode,
     };
 
-    // Selling Price (decimal string)
-    const cleanSelling = (form.sellingPrice || '').replace(/[$, ]/g, '').trim();
-    if (cleanSelling) {
-      payload.sellingPrice = cleanSelling;
+    const cleanSelling = form.sellingPrice?.trim() ?? '';
+    const cleanCost = form.costPrice?.trim() ?? '';
+    const cleanWholesale = form.wholesalePrice?.trim() ?? '';
+    const priceFields: Array<[string, string, string | undefined]> = [
+      ['sellingPrice', cleanSelling, editing?.sellingPrice],
+      ['purchaseCost', cleanCost, editing?.purchaseCost ?? editing?.costPrice],
+      ['wholesalePrice', cleanWholesale, editing?.wholesalePrice],
+    ];
+    priceFields.forEach(([field, value, previous]) => {
+      if (value && (!editing || value !== String(previous ?? ''))) {
+        payload[field] = value;
+      }
+    });
+
+    payload.reorderLevel = form.reorderLevel?.trim() || '0';
+    payload.minimumStock = form.minimumStock?.trim() || '0';
+    if (form.maximumStock?.trim()) {
+      payload.maximumStock = form.maximumStock.trim();
+    } else if (editing) {
+      payload.maximumStock = null;
     }
 
-    // Purchase Cost / Cost Price (backend key is "purchaseCost", NOT "costPrice")
-    const cleanCost = (form.costPrice || '').replace(/[$, ]/g, '').trim();
-    if (cleanCost) {
-      payload.purchaseCost = cleanCost;
-    }
-
-    // Reorder level (must be string)
-    const cleanReorder = (form.reorderLevel !== undefined && form.reorderLevel !== '')
-      ? String(form.reorderLevel).trim()
-      : '0';
-    payload.reorderLevel = cleanReorder;
-
-    // Optional fields — only include if non-empty string to avoid UUID / format errors
     if (form.sku?.trim()) payload.sku = form.sku.trim();
-    if (form.barcode?.trim()) payload.barcode = form.barcode.trim();
-    if (form.description?.trim()) payload.description = form.description.trim();
-    if (form.categoryId?.trim()) payload.categoryId = form.categoryId.trim();
+    if (form.barcode?.trim() || editing) payload.barcode = form.barcode?.trim() || null;
+    if (form.description?.trim() || editing) payload.description = form.description?.trim() || null;
+    if (form.brand?.trim() || editing) payload.brand = form.brand?.trim() || null;
+    if (form.categoryId?.trim() || editing) payload.categoryId = form.categoryId?.trim() || null;
 
     try {
       if (editing) {
@@ -294,10 +388,20 @@ export default function ProductsPage() {
     {
       key: 'actions',
       header: '',
-      width: '100px',
+      width: '130px',
       render: (r: Product) => (
         <div style={{ display: 'flex', gap: 6 }}>
           <button
+            type="button"
+            className="topbar-icon-btn"
+            style={{ width: 30, height: 30, borderRadius: 6 }}
+            onClick={(e) => { e.stopPropagation(); openProductDetails(r); }}
+            title="View product details"
+          >
+            <Eye size={14} color="#0284c7" />
+          </button>
+          <button
+            type="button"
             className="topbar-icon-btn"
             style={{ width: 30, height: 30, borderRadius: 6 }}
             onClick={(e) => { e.stopPropagation(); openEdit(r); }}
@@ -319,6 +423,8 @@ export default function ProductsPage() {
   ];
 
   // ── Render ─────────────────────────────────────────────────────────────────────
+  const canGoNext = totalPages !== null ? page < totalPages : products.length === PAGE_SIZE;
+
   return (
     <DashboardLayout title="Products">
       {/* Page Header */}
@@ -358,7 +464,7 @@ export default function ProductsPage() {
             <Package size={20} />
           </div>
           <div>
-            <div className="quick-view-value">{products.length}</div>
+            <div className="quick-view-value">{totalItems ?? products.length}</div>
             <div className="quick-view-label">Total Products</div>
           </div>
         </div>
@@ -396,14 +502,12 @@ export default function ProductsPage() {
       {/* Table card */}
       <div className="card">
         {/* Toolbar */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
           <div style={{ position: 'relative', width: 300 }}>
-            <Search
-              size={15}
-              style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }}
-            />
+            <Search size={15} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
             <input
-              type="text"
+              type="search"
+              maxLength={100}
               className="form-input"
               style={{ paddingLeft: 36, height: 36, fontSize: 13 }}
               placeholder="Search by name, SKU…"
@@ -412,9 +516,73 @@ export default function ProductsPage() {
             />
           </div>
           <div style={{ fontSize: 12.5, color: '#64748b' }}>
-            Showing <b>{products.length}</b> products — Page <b>{page}</b>
+            Showing <b>{totalItems ?? products.length}</b> products — Page <b>{page}</b>
+            {totalPages !== null && <> of <b>{totalPages}</b></>}
           </div>
         </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+          <select
+            className="form-input"
+            style={{ width: 190 }}
+            value={categoryFilter}
+            onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
+            aria-label="Filter by category"
+          >
+            <option value="">All categories</option>
+            {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+          <select
+            className="form-input"
+            style={{ width: 150 }}
+            value={activeFilter}
+            onChange={(e) => { setActiveFilter(e.target.value); setPage(1); }}
+            aria-label="Filter by status"
+          >
+            <option value="">All statuses</option>
+            <option value="true">Active</option>
+            <option value="false">Archived</option>
+          </select>
+          <select
+            className="form-input"
+            style={{ width: 170 }}
+            value={sortBy}
+            onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
+            aria-label="Sort products by"
+          >
+            <option value="">Default order</option>
+            <option value="name">Name</option>
+            <option value="sku">SKU</option>
+            <option value="createdAt">Created date</option>
+            <option value="sellingPrice">Selling price</option>
+          </select>
+          <select
+            className="form-input"
+            style={{ width: 120 }}
+            value={sortOrder}
+            onChange={(e) => { setSortOrder(e.target.value as 'asc' | 'desc'); setPage(1); }}
+            aria-label="Sort order"
+            disabled={!sortBy}
+          >
+            <option value="asc">Ascending</option>
+            <option value="desc">Descending</option>
+          </select>
+        </div>
+
+        <form onSubmit={lookupBarcode} style={{ display: 'flex', gap: 8, maxWidth: 430, marginBottom: 16 }}>
+          <input
+            type="search"
+            className="form-input"
+            maxLength={120}
+            placeholder="Find product by barcode"
+            value={barcodeSearch}
+            onChange={(e) => setBarcodeSearch(e.target.value)}
+            aria-label="Barcode"
+          />
+          <button type="submit" className="btn-secondary" disabled={lookingUpBarcode}>
+            {lookingUpBarcode ? 'Searching…' : 'Find'}
+          </button>
+        </form>
 
         <DataTable
           columns={columns as never}
@@ -434,7 +602,7 @@ export default function ProductsPage() {
               ← Previous
             </button>
           )}
-          {products.length === 20 && (
+          {canGoNext && (
             <button className="btn-secondary" onClick={() => setPage(p => p + 1)} disabled={loading}>
               Next →
             </button>
@@ -481,7 +649,12 @@ export default function ProductsPage() {
                 type="text"
                 className="form-input"
                 placeholder="e.g. Organic Brown Rice"
-                {...register('name', { required: 'Product name is required' })}
+                maxLength={200}
+                {...register('name', {
+                  required: 'Product name is required',
+                  maxLength: { value: 200, message: 'Maximum 200 characters' },
+                  validate: (value) => value.trim().length > 0 || 'Product name is required',
+                })}
               />
               {errors.name && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.name.message}</p>}
             </div>
@@ -492,13 +665,32 @@ export default function ProductsPage() {
                 SKU
                 <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400, marginLeft: 6 }}>(auto-generated if blank)</span>
               </label>
-              <input type="text" className="form-input" placeholder="AUTO-SKU" {...register('sku')} />
+              <input
+                type="text"
+                className="form-input"
+                placeholder="AUTO-SKU"
+                maxLength={80}
+                {...register('sku', { maxLength: { value: 80, message: 'Maximum 80 characters' } })}
+              />
+              {errors.sku && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.sku.message}</p>}
             </div>
 
             {/* Barcode */}
             <div>
               <label className="form-label">Barcode</label>
-              <input type="text" className="form-input" placeholder="e.g. 1234567890128" {...register('barcode')} />
+              <input
+                type="text"
+                className="form-input"
+                placeholder="e.g. 1234567890128"
+                maxLength={120}
+                {...register('barcode', { maxLength: { value: 120, message: 'Maximum 120 characters' } })}
+              />
+              {errors.barcode && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.barcode.message}</p>}
+            </div>
+
+            <div>
+              <label className="form-label">Brand</label>
+              <input type="text" className="form-input" placeholder="Optional brand" {...register('brand')} />
             </div>
 
             {/* Category */}
@@ -540,9 +732,10 @@ export default function ProductsPage() {
                 inputMode="decimal"
                 className="form-input"
                 placeholder="e.g. 10000"
+                maxLength={21}
                 {...register('costPrice', {
                   pattern: {
-                    value: /^\d+(\.\d{1,4})?$/,
+                    value: decimalMoneyPattern,
                     message: 'Enter a valid decimal (e.g. 10000 or 10000.00)',
                   },
                 })}
@@ -552,23 +745,40 @@ export default function ProductsPage() {
 
             {/* Selling Price */}
             <div>
-              <label className="form-label">
-                Selling Price <span style={{ color: '#ef4444' }}>*</span>
-              </label>
+              <label className="form-label">Selling Price</label>
               <input
                 type="text"
                 inputMode="decimal"
                 className="form-input"
                 placeholder="e.g. 15000"
+                maxLength={21}
                 {...register('sellingPrice', {
-                  required: 'Selling price is required',
                   pattern: {
-                    value: /^\d+(\.\d{1,4})?$/,
+                    value: decimalMoneyPattern,
                     message: 'Enter a valid decimal (e.g. 15000 or 15000.00)',
                   },
                 })}
               />
               {errors.sellingPrice && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.sellingPrice.message}</p>}
+            </div>
+
+            {/* Wholesale Price */}
+            <div>
+              <label className="form-label">Wholesale Price</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="form-input"
+                placeholder="Optional"
+                maxLength={21}
+                {...register('wholesalePrice', {
+                  pattern: {
+                    value: decimalMoneyPattern,
+                    message: 'Enter a valid decimal (up to 4 decimal places)',
+                  },
+                })}
+              />
+              {errors.wholesalePrice && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.wholesalePrice.message}</p>}
             </div>
 
             {/* Reorder Level */}
@@ -582,8 +792,53 @@ export default function ProductsPage() {
                 inputMode="numeric"
                 className="form-input"
                 placeholder="e.g. 5"
-                {...register('reorderLevel')}
+                maxLength={20}
+                {...register('reorderLevel', {
+                  pattern: { value: decimalQuantityPattern, message: 'Enter a valid quantity (up to 3 decimal places)' },
+                })}
               />
+              {errors.reorderLevel && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.reorderLevel.message}</p>}
+            </div>
+
+            <div>
+              <label className="form-label">Minimum Stock</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="form-input"
+                placeholder="0"
+                maxLength={20}
+                {...register('minimumStock', {
+                  pattern: { value: decimalQuantityPattern, message: 'Enter a valid quantity (up to 3 decimal places)' },
+                })}
+              />
+              {errors.minimumStock && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.minimumStock.message}</p>}
+            </div>
+
+            <div>
+              <label className="form-label">Maximum Stock</label>
+              <input
+                type="text"
+                inputMode="decimal"
+                className="form-input"
+                placeholder="No maximum"
+                maxLength={20}
+                {...register('maximumStock', {
+                  pattern: { value: decimalQuantityPattern, message: 'Enter a valid quantity (up to 3 decimal places)' },
+                })}
+              />
+              {errors.maximumStock && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 3 }}>{errors.maximumStock.message}</p>}
+            </div>
+
+            <div>
+              <label className="form-label">Tracking Mode</label>
+              <select className="form-input" {...register('trackingMode')}>
+                <option value="NONE">None</option>
+                <option value="BATCH">Batch</option>
+                <option value="SERIAL">Serial</option>
+                <option value="EXPIRY">Expiry</option>
+                <option value="BATCH_EXPIRY">Batch and expiry</option>
+              </select>
             </div>
 
             {/* Description */}
@@ -598,6 +853,63 @@ export default function ProductsPage() {
 
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={showDetailModal}
+        onClose={() => setShowDetailModal(false)}
+        title="Product Details"
+        size="md"
+        footer={
+          <button type="button" className="btn-primary" onClick={() => setShowDetailModal(false)}>
+            Close
+          </button>
+        }
+      >
+        {viewingProduct && (
+          <div>
+            {loadingDetail && (
+              <p style={{ color: '#64748b', fontSize: 12, marginBottom: 12 }}>Refreshing product details…</p>
+            )}
+            <h3 style={{ fontSize: 17, fontWeight: 700, color: '#163140', marginBottom: 4 }}>
+              {viewingProduct.name}
+            </h3>
+            <p style={{ fontSize: 12, color: '#64748b', marginBottom: 16 }}>
+              {viewingProduct.id}
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              {[
+                ['SKU', viewingProduct.sku],
+                ['Barcode', viewingProduct.barcode],
+                ['Brand', viewingProduct.brand],
+                ['Category', viewingProduct.category?.name ?? viewingProduct.categoryId],
+                ['Unit', viewingProduct.unit?.name ?? viewingProduct.unitId],
+                ['Purchase cost', viewingProduct.purchaseCost ?? viewingProduct.costPrice],
+                ['Selling price', viewingProduct.sellingPrice],
+                ['Wholesale price', viewingProduct.wholesalePrice],
+                ['Reorder level', viewingProduct.reorderLevel],
+                ['Minimum stock', viewingProduct.minimumStock],
+                ['Maximum stock', viewingProduct.maximumStock],
+                ['Tracking mode', viewingProduct.trackingMode],
+                ['Status', viewingProduct.isActive ? 'Active' : 'Archived'],
+                ['Created', viewingProduct.createdAt ? new Date(viewingProduct.createdAt).toLocaleString() : undefined],
+              ].map(([label, value]) => (
+                <div key={label} style={{ background: '#f8fafc', borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 11, color: '#94a3b8' }}>{label}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: '#163140', marginTop: 2 }}>
+                    {value ?? '—'}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {viewingProduct.description && (
+              <div style={{ background: '#f8fafc', borderRadius: 8, padding: '10px 12px', marginTop: 12 }}>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>Description</div>
+                <div style={{ fontSize: 13, color: '#334155', marginTop: 2 }}>{viewingProduct.description}</div>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
 
       {/* Archive Confirmation Modal */}

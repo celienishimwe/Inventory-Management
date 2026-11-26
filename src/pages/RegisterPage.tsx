@@ -115,6 +115,8 @@ export default function RegisterPage() {
                 placeholder="Mwendo Traders Ltd"
                 {...register('organizationName', {
                   required: 'Organization name is required',
+                  minLength: { value: 2, message: 'Organization name must be at least 2 characters' },
+                  maxLength: { value: 120, message: 'Organization name must be 120 characters or fewer' },
                   onChange: handleOrgNameChange,
                 })}
               />
@@ -136,6 +138,7 @@ export default function RegisterPage() {
                 placeholder="mwendo-traders"
                 {...register('organizationSlug', {
                   required: 'Organization slug is required',
+                  maxLength: { value: 60, message: 'Organization slug must be 60 characters or fewer' },
                   pattern: {
                     value: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
                     message: 'Slug must contain only lowercase alphanumeric characters and hyphens',
@@ -156,7 +159,11 @@ export default function RegisterPage() {
                 className="form-input"
                 style={{ paddingLeft: 38 }}
                 placeholder="Nirmal Kumar"
-                {...register('fullName', { required: 'Full name is required' })}
+                {...register('fullName', {
+                  required: 'Full name is required',
+                  minLength: { value: 2, message: 'Full name must be at least 2 characters' },
+                  maxLength: { value: 120, message: 'Full name must be 120 characters or fewer' },
+                })}
               />
             </div>
             {errors.fullName && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{errors.fullName.message}</p>}
@@ -193,10 +200,11 @@ export default function RegisterPage() {
                 type={showPassword ? 'text' : 'password'}
                 className="form-input"
                 style={{ paddingLeft: 38, paddingRight: 38 }}
-                placeholder="Minimum 8 characters"
+                placeholder="Minimum 12 characters"
                 {...register('password', {
                   required: 'Password is required',
-                  minLength: { value: 8, message: 'Password must be at least 8 characters long' },
+                  minLength: { value: 12, message: 'Password must be at least 12 characters long' },
+                  maxLength: { value: 128, message: 'Password must be 128 characters or fewer' },
                 })}
               />
               <button

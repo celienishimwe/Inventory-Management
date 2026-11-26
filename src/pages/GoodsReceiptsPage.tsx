@@ -1,106 +1,197 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
 import DataTable from '../components/DataTable';
 import Modal from '../components/Modal';
-import { Package, Plus, CheckCircle } from 'lucide-react';
+import { CheckCircle, Eye } from 'lucide-react';
 import api from '../lib/api';
 import { toast } from 'react-toastify';
+import { GoodsReceipt, GoodsReceiptLine } from '../types';
+
+const PAGE_SIZE = 20;
+
+function extractErrorMessage(err: any, fallback: string): string {
+  const response = err?.response?.data;
+  if (Array.isArray(response?.errors) && response.errors.length > 0) {
+    return response.errors
+      .map((error: any) => error.field ? `${error.field}: ${error.message}` : error.message ?? JSON.stringify(error))
+      .join('; ');
+  }
+  return response?.message ?? err?.message ?? fallback;
+}
+
+function unwrap<T>(response: any): T {
+  return (response?.data?.data ?? response?.data ?? response) as T;
+}
+
+function extractList<T>(response: any): T[] {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.data)) return response.data;
+  if (Array.isArray(response?.data?.data)) return response.data.data;
+  if (Array.isArray(response?.data?.items)) return response.data.items;
+  return [];
+}
+
+function receiptItems(receipt: GoodsReceipt): GoodsReceiptLine[] {
+  return receipt.items ?? receipt.lines ?? [];
+}
 
 export default function GoodsReceiptsPage() {
-  const [receipts, setReceipts] = useState<any[]>([]);
+  const [receipts, setReceipts] = useState<GoodsReceipt[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedReceipt, setSelectedReceipt] = useState<any | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState<number | null>(null);
+  const [totalItems, setTotalItems] = useState<number | null>(null);
+  const [selectedReceipt, setSelectedReceipt] = useState<GoodsReceipt | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [postingId, setPostingId] = useState<string | null>(null);
+  const [showDetailModal, setShowDetailModal] = useState(false);
 
-  const fetchReceipts = async () => {
-    setLoading(true);
+  const fetchReceipts = useCallback(async () => {
     try {
-      const res = await api.get('/goods-receipts');
-      const data = res.data?.data?.data ?? res.data?.data ?? res.data ?? [];
-      setReceipts(Array.isArray(data) ? data : []);
-    } catch {
-      // Fallback mock
-      setReceipts([
-        { id: 'GR-1001', purchaseOrderId: 'PO-2024-001', warehouse: 'Main Warehouse', receivedAt: '2026-10-25', status: 'POSTED', itemsCount: 4 },
-        { id: 'GR-1002', purchaseOrderId: 'PO-2024-002', warehouse: 'North Branch', receivedAt: '2026-10-26', status: 'DRAFT', itemsCount: 2 },
-      ]);
+      const { data: response } = await api.get('/goods-receipts', { params: { page, pageSize: PAGE_SIZE } });
+      const result = response?.data ?? response;
+      const rows = extractList<GoodsReceipt>(response);
+      const meta = response?.meta ?? result?.meta;
+      setReceipts(Array.isArray(rows) ? rows : []);
+      setTotalPages(Number.isInteger(meta?.totalPages) ? meta.totalPages : null);
+      setTotalItems(Number.isInteger(meta?.totalItems) ? meta.totalItems : null);
+    } catch (err: any) {
+      toast.error(extractErrorMessage(err, 'Failed to load goods receipts'));
     } finally {
       setLoading(false);
     }
-  };
+  }, [page]);
 
   useEffect(() => {
     fetchReceipts();
-  }, []);
+  }, [fetchReceipts]);
 
-  const handlePost = async (id: string) => {
+  const viewReceipt = async (receipt: GoodsReceipt) => {
+    setSelectedReceipt(receipt);
+    setShowDetailModal(true);
+    setLoadingDetail(true);
     try {
-      await api.post(`/goods-receipts/${id}/post`);
-      toast.success('Goods receipt posted successfully');
-      fetchReceipts();
+      const { data } = await api.get(`/goods-receipts/${receipt.id}`);
+      setSelectedReceipt(unwrap<GoodsReceipt>(data));
     } catch (err: any) {
-      toast.error(err.response?.data?.message ?? 'Failed to post receipt');
+      toast.error(extractErrorMessage(err, 'Failed to load receipt details'));
+    } finally {
+      setLoadingDetail(false);
     }
   };
+
+  const postReceipt = async (receipt: GoodsReceipt) => {
+    setPostingId(receipt.id);
+    try {
+      await api.post(`/goods-receipts/${receipt.id}/post`);
+      toast.success('Goods receipt posted to inventory');
+      setLoading(true);
+      await fetchReceipts();
+      if (selectedReceipt?.id === receipt.id) {
+        setSelectedReceipt({ ...selectedReceipt, status: 'POSTED' });
+      }
+    } catch (err: any) {
+      toast.error(extractErrorMessage(err, 'Failed to post goods receipt'));
+    } finally {
+      setPostingId(null);
+    }
+  };
+
+  const lines = selectedReceipt ? receiptItems(selectedReceipt) : [];
+  const canGoNext = totalPages !== null ? page < totalPages : receipts.length === PAGE_SIZE;
 
   return (
     <DashboardLayout title="Goods Receipts">
       <div className="page-header">
         <div>
           <h1 className="page-title">Goods Receipts</h1>
-          <p className="page-subtitle">Inspect and post incoming inventory against purchase orders</p>
+          <p className="page-subtitle">Review draft receipts, then post verified quantities to inventory</p>
         </div>
       </div>
 
       <div className="card">
+        <div style={{ color: '#64748b', fontSize: 12.5, marginBottom: 12 }}>
+          {totalItems ?? receipts.length} receipts — Page {page}{totalPages !== null ? ` of ${totalPages}` : ''}
+        </div>
         <DataTable
           columns={[
-            { header: 'Receipt #', accessor: 'id' },
-            { header: 'PO Ref', accessor: 'purchaseOrderId' },
-            { header: 'Warehouse', accessor: (r: any) => r.warehouse?.name ?? r.warehouse ?? '—' },
-            { header: 'Date', accessor: 'receivedAt' },
+            { header: 'Receipt ID', accessor: (receipt: GoodsReceipt) => receipt.id },
+            { header: 'Purchase Order', accessor: (receipt: GoodsReceipt) => receipt.purchaseOrder?.referenceNumber ?? receipt.purchaseOrderId },
+            { header: 'Invoice', accessor: (receipt: GoodsReceipt) => receipt.invoiceNumber ?? '—' },
+            { header: 'Delivery Note', accessor: (receipt: GoodsReceipt) => receipt.deliveryNote ?? '—' },
+            { header: 'Date', accessor: (receipt: GoodsReceipt) => {
+              const date = receipt.createdAt ?? receipt.receivedAt;
+              return date ? new Date(date).toLocaleDateString() : '—';
+            }},
             {
               header: 'Status',
-              accessor: (r: any) => (
-                <span className={`badge ${r.status === 'POSTED' ? 'badge-success' : 'badge-warning'}`}>
-                  {r.status}
+              accessor: (receipt: GoodsReceipt) => (
+                <span className={`badge ${receipt.status === 'POSTED' ? 'badge-success' : 'badge-warning'}`}>
+                  {receipt.status}
                 </span>
               ),
             },
             {
               header: 'Actions',
-              accessor: (r: any) => (
-                <div style={{ display: 'flex', gap: 8 }}>
-                  {r.status !== 'POSTED' && (
+              accessor: (receipt: GoodsReceipt) => (
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => viewReceipt(receipt)} title="View receipt">
+                    <Eye size={14} /> View
+                  </button>
+                  {receipt.status === 'DRAFT' && (
                     <button
+                      type="button"
                       className="btn-primary btn-sm"
-                      onClick={() => handlePost(r.id)}
+                      disabled={postingId === receipt.id}
+                      onClick={() => postReceipt(receipt)}
                     >
-                      <CheckCircle size={14} /> Post
+                      <CheckCircle size={14} /> {postingId === receipt.id ? 'Posting…' : 'Post'}
                     </button>
                   )}
-                  <button
-                    className="btn-secondary btn-sm"
-                    onClick={() => { setSelectedReceipt(r); setModalOpen(true); }}
-                  >
-                    View
-                  </button>
                 </div>
               ),
             },
           ]}
-          data={receipts}
+          data={receipts as never}
           loading={loading}
+          emptyMessage="No goods receipts found"
         />
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12, gap: 8 }}>
+          {page > 1 && <button type="button" className="btn-secondary" disabled={loading} onClick={() => { setLoading(true); setPage((current) => current - 1); }}>Previous</button>}
+          {canGoNext && <button type="button" className="btn-secondary" disabled={loading} onClick={() => { setLoading(true); setPage((current) => current + 1); }}>Next</button>}
+        </div>
       </div>
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Receipt Details">
+      <Modal
+        isOpen={showDetailModal}
+        onClose={() => setShowDetailModal(false)}
+        title="Goods Receipt Details"
+        size="lg"
+      >
         {selectedReceipt && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <p><strong>Receipt ID:</strong> {selectedReceipt.id}</p>
-            <p><strong>PO Number:</strong> {selectedReceipt.purchaseOrderId}</p>
-            <p><strong>Status:</strong> {selectedReceipt.status}</p>
-            <p><strong>Date:</strong> {selectedReceipt.receivedAt}</p>
+          <div>
+            {loadingDetail && <p style={{ color: '#64748b', fontSize: 12 }}>Loading receipt details…</p>}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 }}>
+              <p><strong>Receipt ID:</strong> {selectedReceipt.id}</p>
+              <p><strong>Purchase Order:</strong> {selectedReceipt.purchaseOrder?.referenceNumber ?? selectedReceipt.purchaseOrderId}</p>
+              <p><strong>Status:</strong> {selectedReceipt.status}</p>
+              <p><strong>Invoice:</strong> {selectedReceipt.invoiceNumber ?? '—'}</p>
+              <p><strong>Delivery Note:</strong> {selectedReceipt.deliveryNote ?? '—'}</p>
+              <p><strong>Created:</strong> {selectedReceipt.createdAt ? new Date(selectedReceipt.createdAt).toLocaleString() : '—'}</p>
+            </div>
+            <DataTable
+              columns={[
+                { header: 'Product', accessor: (line: GoodsReceiptLine) => line.product?.name ?? line.productId ?? line.purchaseOrderItemId ?? '—' },
+                { header: 'Quantity', accessor: 'quantity' },
+                { header: 'Unit Cost', accessor: (line: GoodsReceiptLine) => line.unitCost ?? '—' },
+                { header: 'Location', accessor: (line: GoodsReceiptLine) => line.locationId ?? '—' },
+                { header: 'Batch', accessor: (line: GoodsReceiptLine) => line.batchNumber ?? '—' },
+                { header: 'Expiry', accessor: (line: GoodsReceiptLine) => line.expiryDate ? new Date(line.expiryDate).toLocaleDateString() : '—' },
+              ]}
+              data={lines as never}
+              loading={loadingDetail}
+              emptyMessage="No receipt items"
+            />
           </div>
         )}
       </Modal>

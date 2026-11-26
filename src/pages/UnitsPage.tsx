@@ -103,7 +103,7 @@ export default function UnitsPage() {
         setViewingUnit(fresh);
       }
     } catch (err: any) {
-      console.warn('Could not fetch fresh unit details:', err);
+      toast.error(extractErrorMessage(err, 'Could not load unit details'));
     }
   };
 
@@ -127,8 +127,8 @@ export default function UnitsPage() {
         setEditingUnit(fresh);
         reset({ name: fresh.name, symbol: fresh.symbol || fresh.abbreviation || '' });
       }
-    } catch {
-      // keep current fallback
+    } catch (err: any) {
+      toast.error(extractErrorMessage(err, 'Could not load unit details'));
     }
   };
 
@@ -446,7 +446,9 @@ export default function UnitsPage() {
               placeholder="e.g. Kilogram, Liter, Piece, Box"
               {...register('name', {
                 required: 'Unit name is required',
-                minLength: { value: 2, message: 'Must be at least 2 characters' },
+                minLength: { value: 1, message: 'Unit name is required' },
+                maxLength: { value: 80, message: 'Maximum 80 characters' },
+                validate: (value) => value.trim().length > 0 || 'Unit name is required',
               })}
             />
             {errors.name && (
@@ -471,7 +473,8 @@ export default function UnitsPage() {
               {...register('symbol', {
                 required: 'Symbol is required',
                 minLength: { value: 1, message: 'Must be at least 1 character' },
-                maxLength: { value: 10, message: 'Maximum 10 characters' },
+                maxLength: { value: 16, message: 'Maximum 16 characters' },
+                validate: (value) => value.trim().length > 0 || 'Symbol is required',
               })}
             />
             {errors.symbol && (

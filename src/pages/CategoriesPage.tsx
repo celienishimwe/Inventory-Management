@@ -11,7 +11,7 @@ import { Category } from '../types';
 
 interface CategoryForm {
   name: string;
-  description?: string;
+  parentId?: string;
 }
 
 function extractErrorMessage(err: any, fallback: string): string {
@@ -104,7 +104,7 @@ export default function CategoriesPage() {
         setViewingCategory(detailed);
       }
     } catch (err: any) {
-      console.warn('Could not fetch fresh category details:', err);
+      toast.error(extractErrorMessage(err, 'Could not load category details'));
     } finally {
       setLoadingDetail(false);
     }
@@ -113,13 +113,13 @@ export default function CategoriesPage() {
   // ── 3. Open Create & Edit ─────────────────────────────────────────────────────
   const openCreateModal = () => {
     setEditingCategory(null);
-    reset({ name: '', description: '' });
+    reset({ name: '', parentId: '' });
     setShowFormModal(true);
   };
 
   const openEditModal = async (cat: Category) => {
     setEditingCategory(cat);
-    reset({ name: cat.name, description: cat.description || '' });
+    reset({ name: cat.name, parentId: cat.parentId || '' });
     setShowFormModal(true);
 
     // Fetch latest category details by ID
@@ -128,10 +128,10 @@ export default function CategoriesPage() {
       const fresh = res.data?.data ?? res.data;
       if (fresh && fresh.id) {
         setEditingCategory(fresh);
-        reset({ name: fresh.name, description: fresh.description || '' });
+        reset({ name: fresh.name, parentId: fresh.parentId || '' });
       }
-    } catch {
-      // keep existing fallback
+    } catch (err: any) {
+      toast.error(extractErrorMessage(err, 'Could not load category details'));
     }
   };
 
@@ -140,6 +140,7 @@ export default function CategoriesPage() {
     setSubmitting(true);
     const payload = {
       name: formData.name.trim(),
+      parentId: formData.parentId || null,
     };
 
     try {
@@ -164,7 +165,7 @@ export default function CategoriesPage() {
       if (Array.isArray(fieldErrors)) {
         fieldErrors.forEach((fe: any) => {
           if (fe.field === 'name') setError('name', { message: fe.message });
-          if (fe.field === 'description') setError('description', { message: fe.message });
+          if (fe.field === 'parentId') setError('parentId', { message: fe.message });
         });
       }
       
@@ -429,12 +430,30 @@ export default function CategoriesPage() {
               placeholder="e.g. Beverages, Electronics, Raw Materials"
               {...register('name', {
                 required: 'Category name is required',
-                minLength: { value: 2, message: 'Must be at least 2 characters' },
+                minLength: { value: 1, message: 'Category name is required' },
+                maxLength: { value: 120, message: 'Maximum 120 characters' },
+                validate: (value) => value.trim().length > 0 || 'Category name is required',
               })}
             />
             {errors.name && (
               <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>
                 {errors.name.message}
+              </p>
+            )}
+          </div>
+          <div style={{ marginBottom: 16 }}>
+            <label className="form-label">Parent Category (optional)</label>
+            <select className="form-input" {...register('parentId')}>
+              <option value="">No parent</option>
+              {categories
+                .filter((category) => category.id !== editingCategory?.id)
+                .map((category) => (
+                  <option key={category.id} value={category.id}>{category.name}</option>
+                ))}
+            </select>
+            {errors.parentId && (
+              <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>
+                {errors.parentId.message}
               </p>
             )}
           </div>
@@ -476,6 +495,9 @@ export default function CategoriesPage() {
                 </span>
               </div>
             </div>
+            {loadingDetail && (
+              <p style={{ color: '#64748b', fontSize: 12, marginBottom: 12 }}>Refreshing category details…</p>
+            )}
 
             <div style={{ background: '#f8fafc', borderRadius: 8, padding: '12px 14px', marginBottom: 14 }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 4 }}>

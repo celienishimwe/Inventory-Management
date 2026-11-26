@@ -6,8 +6,7 @@ interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (email: string, password: string, organizationSlug: string) => Promise<void>;
-  bypassLogin: (email: string, organizationSlug: string) => void;
+  login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   setUser: (u: User | null) => void;
   refreshUser: () => Promise<void>;
@@ -115,11 +114,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const login = async (email: string, password: string, organizationSlug: string) => {
+  const login = async (email: string, password: string) => {
     const { data } = await api.post('/auth/login', {
       email: email.trim().toLowerCase(),
       password,
-      organizationSlug: organizationSlug.trim().toLowerCase(),
     });
     
     const resData = data.data ?? data;
@@ -128,13 +126,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const refreshToken: string | undefined = tokens.refreshToken ?? resData.refreshToken ?? data.refreshToken;
     const userPayload = resData.user ?? tokens.user ?? data.user;
 
-    if (accessToken) {
-      localStorage.setItem('accessToken', accessToken);
+    if (!accessToken || !refreshToken) {
+      throw new Error('The server did not return both authentication tokens. Please try again or contact support.');
     }
-    if (refreshToken) {
-      localStorage.setItem('refreshToken', refreshToken);
-    }
-    localStorage.setItem('lastOrganizationSlug', organizationSlug.trim().toLowerCase());
+
+    localStorage.setItem('accessToken', accessToken);
+    localStorage.setItem('refreshToken', refreshToken);
 
     // Immediately establish user session from login response or JWT
     const jwtData = accessToken ? parseJwt(accessToken) : null;
@@ -148,7 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       firstName: rawUser.firstName || fallbackName.split(' ')[0],
       lastName: rawUser.lastName || (fallbackName.includes(' ') ? fallbackName.split(' ').slice(1).join(' ') : ''),
       role: rawUser.role ?? 'ADMIN',
-      organizationId: rawUser.organizationId ?? organizationSlug,
+      organizationId: rawUser.organizationId ?? rawUser.organization?.id ?? jwtData?.organizationId,
     };
 
     setUser(immediateUser);
@@ -160,25 +157,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // keep immediateUser
     }
-  };
-
-  const bypassLogin = (email: string, organizationSlug: string) => {
-    const rawName = (email || 'user').split('@')[0];
-    const computedName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-    const devUser: User = {
-      id: 'usr-' + Date.now(),
-      email: (email || 'user@example.com').trim().toLowerCase(),
-      fullName: computedName,
-      name: computedName,
-      firstName: computedName,
-      lastName: '',
-      role: 'ADMIN',
-      organizationId: (organizationSlug || 'main-org').trim().toLowerCase(),
-    };
-    localStorage.setItem('accessToken', 'dev-bypass-token-' + Date.now());
-    localStorage.setItem('currentUser', JSON.stringify(devUser));
-    localStorage.setItem('lastOrganizationSlug', (organizationSlug || 'main-org').trim().toLowerCase());
-    setUser(devUser);
   };
 
   const logout = async () => {
@@ -201,7 +179,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isAuthenticated: !!user,
         isLoading,
         login,
-        bypassLogin,
         logout,
         setUser,
         refreshUser: fetchCurrentUser,

@@ -4,9 +4,10 @@ import { useAuth } from '../context/AuthContext';
 
 interface TopbarProps {
   title?: string;
+  hideTitle?: boolean;
 }
 
-export default function Topbar({ title }: TopbarProps) {
+export default function Topbar({ title, hideTitle = false }: TopbarProps) {
   const { user } = useAuth();
   const [query, setQuery] = useState('');
   const displayName = user?.firstName || (user?.fullName ? user.fullName.split(' ')[0] : '') || user?.email?.split('@')[0] || '';
@@ -15,11 +16,13 @@ export default function Topbar({ title }: TopbarProps) {
   return (
     <header className="dashboard-topbar">
       {/* Title */}
-      <div>
-        <h1 className="dashboard-title">
-          {title || greeting}
-        </h1>
-      </div>
+      {!hideTitle && (
+        <div>
+          <h1 className="dashboard-title">
+            {title || greeting}
+          </h1>
+        </div>
+      )}
 
       {/* Right controls */}
       <div className="topbar-right">

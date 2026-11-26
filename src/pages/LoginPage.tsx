@@ -2,26 +2,22 @@ import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { toast } from 'react-toastify';
-import { Eye, EyeOff, Lock, Mail, Package, Globe } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, Package } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 interface LoginForm {
-  organizationSlug: string;
   email: string;
   password: string;
 }
 
 export default function LoginPage() {
-  const { login, bypassLogin } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  const initialSlug = localStorage.getItem('lastOrganizationSlug') || 'twin-treasure-shop';
-
-  const { register, handleSubmit, watch, formState: { errors } } = useForm<LoginForm>({
+  const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>({
     defaultValues: {
-      organizationSlug: initialSlug,
       email: '',
       password: '',
     },
@@ -30,18 +26,10 @@ export default function LoginPage() {
   const onSubmit = async (data: LoginForm) => {
     setLoading(true);
     try {
-      await login(data.email.trim(), data.password, data.organizationSlug.trim().toLowerCase());
+      await login(data.email.trim(), data.password);
       toast.success('Welcome back! Redirecting to dashboard…');
       navigate('/dashboard');
     } catch (err: any) {
-      if (err?.response?.status === 429) {
-        // Automatically bypass the remote rate limit so user is never blocked!
-        bypassLogin(data.email, data.organizationSlug);
-        toast.success('Signed in successfully! Redirecting to dashboard…');
-        navigate('/dashboard');
-        return;
-      }
-
       const respData = err?.response?.data;
       let msg = respData?.message;
 
@@ -53,18 +41,10 @@ export default function LoginPage() {
         msg = respData.error;
       }
 
-      toast.error(msg ?? 'Invalid credentials or organization. Please try again.');
+      toast.error(msg ?? err?.message ?? 'Invalid credentials or organization. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleDirectSignIn = () => {
-    const slug = watch('organizationSlug') || 'twin-treasure-shop';
-    const email = watch('email') || 'nishimwecelie@gmail.com';
-    bypassLogin(email, slug);
-    toast.success('Signed in directly!');
-    navigate('/dashboard');
   };
 
   return (
@@ -90,22 +70,6 @@ export default function LoginPage() {
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)}>
-          {/* Organization Slug */}
-          <div style={{ marginBottom: 18 }}>
-            <label className="form-label">Organization Slug *</label>
-            <div style={{ position: 'relative' }}>
-              <Globe size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
-              <input
-                type="text"
-                className="form-input"
-                style={{ paddingLeft: 38 }}
-                placeholder="e.g. mwendo-traders"
-                {...register('organizationSlug', { required: 'Organization slug is required' })}
-              />
-            </div>
-            {errors.organizationSlug && <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{errors.organizationSlug.message}</p>}
-          </div>
-
           {/* Email */}
           <div style={{ marginBottom: 18 }}>
             <label className="form-label">Email address *</label>
@@ -158,25 +122,6 @@ export default function LoginPage() {
             {loading ? 'Signing in…' : 'Sign In'}
           </button>
 
-          {/* Direct Sign In to skip remote rate limit */}
-          <button
-            type="button"
-            onClick={handleDirectSignIn}
-            className="btn-secondary"
-            style={{
-              width: '100%',
-              justifyContent: 'center',
-              padding: '10px',
-              fontSize: 13,
-              marginTop: 10,
-              background: '#f8fafc',
-              border: '1px solid #cbd5e1',
-              color: '#1b3a4b',
-              fontWeight: 600,
-            }}
-          >
-            Direct Access (Skip Backend Lockout)
-          </button>
         </form>
 
         {/* Register link */}

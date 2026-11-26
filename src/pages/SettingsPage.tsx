@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'react-toastify';
 import api from '../lib/api';
 import { OrganizationSettings } from '../types';
-import { Save, Building2, Key, ShieldCheck, Globe, MapPin, Image, Clock, CheckSquare, Coins } from 'lucide-react';
+import { Save, Building2, Key, ShieldCheck, MapPin, Image, Clock, CheckSquare, Coins } from 'lucide-react';
 
 interface OrgSettingsForm {
   businessName: string;
@@ -14,7 +14,11 @@ interface OrgSettingsForm {
   allowNegativeStock: boolean;
   requirePurchaseApproval: boolean;
   requireSeparationOfDuties: boolean;
+  salesTaxRate: string;
+  maxSalesDiscountPercent: string;
 }
+
+const percentagePattern = /^\d{1,3}(?:\.\d{1,4})?$/;
 
 interface PasswordForm {
   currentPassword: string;
@@ -29,7 +33,24 @@ export default function SettingsPage() {
   const [changingPass, setChangingPass] = useState(false);
   const [orgData, setOrgData] = useState<OrganizationSettings | null>(null);
 
-  const { register: regSettings, handleSubmit: handleSettingsSubmit, reset: resetSettings } = useForm<OrgSettingsForm>();
+  const {
+    register: regSettings,
+    handleSubmit: handleSettingsSubmit,
+    reset: resetSettings,
+    formState: { errors: settingsErrors },
+  } = useForm<OrgSettingsForm>({
+    defaultValues: {
+      businessName: '',
+      address: '',
+      logoUrl: '',
+      timezone: 'UTC',
+      allowNegativeStock: false,
+      requirePurchaseApproval: true,
+      requireSeparationOfDuties: true,
+      salesTaxRate: '',
+      maxSalesDiscountPercent: '',
+    },
+  });
   const { register: regPass, handleSubmit: handlePassSubmit, reset: resetPass, watch: watchPass, formState: { errors: passErrors } } = useForm<PasswordForm>();
 
   useEffect(() => {
@@ -45,9 +66,17 @@ export default function SettingsPage() {
           allowNegativeStock: Boolean(s.allowNegativeStock),
           requirePurchaseApproval: s.requirePurchaseApproval !== undefined ? s.requirePurchaseApproval : true,
           requireSeparationOfDuties: s.requireSeparationOfDuties !== undefined ? s.requireSeparationOfDuties : true,
+          salesTaxRate: s.salesTaxRate ?? '',
+          maxSalesDiscountPercent: s.maxSalesDiscountPercent ?? '',
         });
       })
-      .catch(() => toast.error('Failed to load organization settings'))
+      .catch((err: any) => {
+        const respData = err?.response?.data;
+        const message = Array.isArray(respData?.errors) && respData.errors.length > 0
+          ? respData.errors.map((e: any) => e.field ? `${e.field}: ${e.message}` : e.message).join('; ')
+          : respData?.message;
+        toast.error(message ?? 'Failed to load organization settings');
+      })
       .finally(() => setLoading(false));
   }, [resetSettings]);
 
@@ -56,12 +85,16 @@ export default function SettingsPage() {
     try {
       const payload = {
         businessName: form.businessName.trim(),
-        address: form.address?.trim() || '',
-        logoUrl: form.logoUrl?.trim() || '',
+        address: form.address?.trim() || null,
+        logoUrl: form.logoUrl?.trim() || null,
         timezone: form.timezone?.trim() || 'UTC',
         allowNegativeStock: Boolean(form.allowNegativeStock),
         requirePurchaseApproval: Boolean(form.requirePurchaseApproval),
         requireSeparationOfDuties: Boolean(form.requireSeparationOfDuties),
+        ...(form.salesTaxRate.trim() ? { salesTaxRate: form.salesTaxRate.trim() } : {}),
+        ...(form.maxSalesDiscountPercent.trim()
+          ? { maxSalesDiscountPercent: form.maxSalesDiscountPercent.trim() }
+          : {}),
       };
 
       await api.patch('/organization/settings', payload);
@@ -190,9 +223,16 @@ export default function SettingsPage() {
                     className="form-input"
                     style={{ paddingLeft: 38 }}
                     placeholder="e.g. Mwendo Traders Ltd"
-                    {...regSettings('businessName', { required: 'Business name is required' })}
+                    {...regSettings('businessName', {
+                      required: 'Business name is required',
+                      maxLength: { value: 160, message: 'Maximum 160 characters' },
+                      validate: (value) => value.trim().length > 0 || 'Business name is required',
+                    })}
                   />
                 </div>
+                {settingsErrors.businessName && (
+                  <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{settingsErrors.businessName.message}</p>
+                )}
               </div>
 
               {/* Timezone & Logo URL Row */}
@@ -205,9 +245,13 @@ export default function SettingsPage() {
                       className="form-input"
                       style={{ paddingLeft: 38 }}
                       placeholder="e.g. Africa/Nairobi, UTC"
-                      {...regSettings('timezone')}
+                      maxLength={100}
+                      {...regSettings('timezone', { maxLength: { value: 100, message: 'Maximum 100 characters' } })}
                     />
                   </div>
+                  {settingsErrors.timezone && (
+                    <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{settingsErrors.timezone.message}</p>
+                  )}
                 </div>
 
                 <div>
@@ -215,12 +259,26 @@ export default function SettingsPage() {
                   <div style={{ position: 'relative' }}>
                     <Image size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                     <input
+                      type="url"
                       className="form-input"
                       style={{ paddingLeft: 38 }}
                       placeholder="https://example.com/logo.png"
-                      {...regSettings('logoUrl')}
+                      {...regSettings('logoUrl', {
+                        validate: (value) => {
+                          if (!value?.trim()) return true;
+                          try {
+                            new URL(value.trim());
+                            return true;
+                          } catch {
+                            return 'Enter a valid URL';
+                          }
+                        },
+                      })}
                     />
                   </div>
+                  {settingsErrors.logoUrl && (
+                    <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{settingsErrors.logoUrl.message}</p>
+                  )}
                 </div>
               </div>
 
@@ -234,9 +292,13 @@ export default function SettingsPage() {
                     rows={2}
                     style={{ paddingLeft: 38 }}
                     placeholder="Plot 42, Haile Selassie Ave, Nairobi, Kenya"
-                    {...regSettings('address')}
+                    maxLength={500}
+                    {...regSettings('address', { maxLength: { value: 500, message: 'Maximum 500 characters' } })}
                   />
                 </div>
+                {settingsErrors.address && (
+                  <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{settingsErrors.address.message}</p>
+                )}
               </div>
 
               {/* Inventory & Operational Policies Section */}
@@ -308,6 +370,49 @@ export default function SettingsPage() {
                 </div>
               </div>
 
+              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 20, marginBottom: 24 }}>
+                <h3 style={{ fontSize: 14, fontWeight: 700, color: '#163140', marginBottom: 6 }}>
+                  Sales Policies
+                </h3>
+                <p style={{ fontSize: 12, color: '#64748b', marginBottom: 14 }}>
+                  Enter percentages as numbers (for example, 18 or 18.5). Leave blank to keep the current value.
+                </p>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+                  <div>
+                    <label className="form-label">Sales Tax Rate (%)</label>
+                    <input
+                      className="form-input"
+                      inputMode="decimal"
+                      placeholder="e.g. 18"
+                      maxLength={8}
+                      {...regSettings('salesTaxRate', {
+                        maxLength: { value: 8, message: 'Maximum 3 integer and 4 decimal digits' },
+                        validate: (value) => !value.trim() || percentagePattern.test(value.trim()) || 'Use up to 3 digits and 4 decimal places',
+                      })}
+                    />
+                    {settingsErrors.salesTaxRate && (
+                      <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{settingsErrors.salesTaxRate.message}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="form-label">Maximum Sales Discount (%)</label>
+                    <input
+                      className="form-input"
+                      inputMode="decimal"
+                      placeholder="e.g. 10"
+                      maxLength={8}
+                      {...regSettings('maxSalesDiscountPercent', {
+                        maxLength: { value: 8, message: 'Maximum 3 integer and 4 decimal digits' },
+                        validate: (value) => !value.trim() || percentagePattern.test(value.trim()) || 'Use up to 3 digits and 4 decimal places',
+                      })}
+                    />
+                    {settingsErrors.maxSalesDiscountPercent && (
+                      <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{settingsErrors.maxSalesDiscountPercent.message}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
               {/* Submit Button */}
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                 <button type="submit" className="btn-primary" disabled={saving} style={{ padding: '10px 24px', fontSize: 14 }}>
@@ -339,8 +444,14 @@ export default function SettingsPage() {
                   type="password"
                   className="form-input"
                   placeholder="••••••••"
-                  {...regPass('currentPassword', { required: 'Current password is required' })}
+                  {...regPass('currentPassword', {
+                    required: 'Current password is required',
+                    maxLength: { value: 128, message: 'Maximum 128 characters' },
+                  })}
                 />
+                {passErrors.currentPassword && (
+                  <p style={{ color: '#ef4444', fontSize: 12, marginTop: 4 }}>{passErrors.currentPassword.message}</p>
+                )}
               </div>
 
               <div style={{ marginBottom: 16 }}>
@@ -348,10 +459,11 @@ export default function SettingsPage() {
                 <input
                   type="password"
                   className="form-input"
-                  placeholder="At least 8 characters"
+                  placeholder="At least 12 characters"
                   {...regPass('newPassword', {
                     required: 'New password is required',
-                    minLength: { value: 8, message: 'Minimum 8 characters' },
+                    minLength: { value: 12, message: 'Minimum 12 characters' },
+                    maxLength: { value: 128, message: 'Maximum 128 characters' },
                   })}
                 />
                 {passErrors.newPassword && (

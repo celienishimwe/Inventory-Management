@@ -1,364 +1,313 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import DashboardLayout from '../components/DashboardLayout';
-import { Package, Store, TrendingUp, AlertCircle, Users, MoreVertical } from 'lucide-react';
-import {
-  AreaChart, Area, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
-} from 'recharts';
+import { AlertTriangle, Boxes, Building2, ClipboardList, Package, RefreshCw, Truck, Wallet } from 'lucide-react';
 import api from '../lib/api';
-import { DashboardData } from '../types';
+import { toast } from 'react-toastify';
 
-// Fallback exact data from reference screenshot
-const mockDashboard: DashboardData = {
-  totalProducts: 483,
-  totalOrders: 2059,
-  totalStock: 480,
-  outOfStock: 20,
-  totalCustomers: 582000,
-  inventoryValue: '2450000',
-  lowStockItems: 12,
-  pendingPurchaseOrders: 7,
-  pendingSalesOrders: 14,
-};
+interface DashboardMetrics {
+  totalProducts?: number;
+  totalWarehouses?: number;
+  openOrders?: number;
+  lowStockCount?: number;
+  availableQuantity?: string | number;
+  inventoryValue?: string | number;
+  currency?: string;
+  inTransitDeliveries?: number;
+  overdueDeliveries?: number;
+}
 
-// Expense vs Profit monthly trend
-const expenseProfitData = [
-  { month: 'Mar', expense: 38, profit: 25 },
-  { month: 'Apr', expense: 28, profit: 34 },
-  { month: 'May', expense: 42, profit: 48 },
-  { month: 'Jun', expense: 52, profit: 46 }, // loss peak
-  { month: 'Jul', expense: 32, profit: 62 }, // gain peak
-  { month: 'Aug', expense: 26, profit: 54 },
-  { month: 'Sep', expense: 30, profit: 58 },
-];
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
 
-// Top 10 stores from reference design
-const topStoresList = [
-  { name: 'Gateway 21', pct: 82 },
-  { name: 'The Rover Bar', pct: 77 },
-  { name: 'Snap Hut', pct: 64 },
-  { name: 'Red Robin', pct: 55 },
-  { name: 'Urban Scoop', pct: 50 },
-  { name: 'Old Tavern', pct: 38 },
-  { name: 'Grand Stand', pct: 24 },
-  { name: 'Brewhouse', pct: 18 },
-  { name: 'Overcast', pct: 12 },
-];
+function firstNumber(...values: unknown[]): number | undefined {
+  for (const value of values) {
+    const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    if (Number.isFinite(number)) return number;
+  }
+  return undefined;
+}
 
-const pieData = [
-  { name: 'Sales units', value: 30, color: '#88afc2' },
-  { name: 'Total units', value: 70, color: '#21495e' },
-];
+function firstValue(...values: unknown[]): string | number | undefined {
+  return values.find((value): value is string | number =>
+    (typeof value === 'string' && value.trim().length > 0) || (typeof value === 'number' && Number.isFinite(value)),
+  );
+}
+
+function unwrapDashboard(body: unknown): DashboardMetrics {
+  const outer = asRecord(body);
+  const responseData = asRecord(outer?.data);
+  const root = asRecord(responseData?.data) ?? responseData ?? outer ?? {};
+  const data = asRecord(root.dashboard) ?? asRecord(root.metrics) ?? root;
+  const summary = asRecord(data.summary) ?? asRecord(data.overview) ?? asRecord(data.stats) ?? {};
+  const catalog = asRecord(data.catalog) ?? asRecord(summary.catalog) ?? {};
+  const products = asRecord(data.products) ?? asRecord(summary.products) ?? {};
+  const warehouses = asRecord(data.warehouses) ?? asRecord(summary.warehouses) ?? {};
+  const deliverySummary = asRecord(data.deliveries) ?? asRecord(data.deliverySummary) ?? asRecord(summary.deliveries) ?? {};
+  const stockSummary = asRecord(data.inventory) ?? asRecord(data.stock) ?? asRecord(summary.inventory) ?? {};
+  const valuationSummary = asRecord(data.valuation) ?? asRecord(stockSummary.valuation) ?? {};
+  const orderSummary = asRecord(data.orders) ?? asRecord(summary.orders) ?? {};
+  const salesOrderSummary = asRecord(data.salesOrders) ?? asRecord(orderSummary.sales) ?? {};
+  const purchaseOrderSummary = asRecord(data.purchaseOrders) ?? asRecord(orderSummary.purchase) ?? {};
+  const salesOpen = asRecord(salesOrderSummary.open);
+  const purchaseOpen = asRecord(purchaseOrderSummary.open);
+  const pendingSales = firstNumber(data.pendingSalesOrders, salesOrderSummary.openCount, salesOpen?.count, salesOrderSummary.pending);
+  const pendingPurchases = firstNumber(data.pendingPurchaseOrders, purchaseOrderSummary.openCount, purchaseOpen?.count, purchaseOrderSummary.pending);
+  const pendingOrders = (pendingSales ?? 0) + (pendingPurchases ?? 0);
+  const hasPendingOrders = pendingSales !== undefined || pendingPurchases !== undefined;
+  const statusCounts = asRecord(deliverySummary.statusCounts) ?? {};
+  return {
+    totalProducts: firstNumber(
+      data.totalProducts, data.productCount, data.productsCount, data.totalProductCount,
+      products.total, products.count, products.totalCount, products.totalProducts, products.productCount,
+      catalog.totalProducts, catalog.productCount, summary.totalProducts, summary.productCount,
+    ),
+    totalWarehouses: firstNumber(
+      data.totalWarehouses, data.warehouseCount, data.warehousesCount, data.totalWarehouseCount,
+      warehouses.total, warehouses.count, warehouses.totalCount, warehouses.totalWarehouses, warehouses.warehouseCount,
+      catalog.totalWarehouses, catalog.warehouseCount, summary.totalWarehouses, summary.warehouseCount,
+    ),
+    openOrders: firstNumber(
+      data.openOrders, data.openOrderCount, data.totalOpenOrders, data.pendingOrders, data.totalPendingOrders,
+      orderSummary.openCount, orderSummary.openOrders, orderSummary.pending, summary.openOrders, summary.pendingOrders,
+      salesOpen?.total, purchaseOpen?.total,
+      hasPendingOrders ? pendingOrders : undefined,
+    ),
+    lowStockCount: firstNumber(
+      data.lowStockCount, data.lowStockItems, data.lowStockLocations, data.lowStockProductsCount,
+      stockSummary.lowStockCount, stockSummary.lowStockItems, stockSummary.lowStockLocations,
+      summary.lowStockCount, summary.lowStockItems,
+    ),
+    availableQuantity: firstValue(
+      data.availableQuantity, data.totalAvailableQuantity, data.totalAvailable,
+      stockSummary.availableQuantity, stockSummary.totalAvailableQuantity, stockSummary.available,
+      stockSummary.availableStock, data.availableStock, data.totalStock,
+    ),
+    inventoryValue: firstValue(
+      data.inventoryValue, data.totalInventoryValue, data.totalValue,
+      stockSummary.inventoryValue, stockSummary.totalValue,
+      valuationSummary.totalValue, valuationSummary.totalValuation,
+    ),
+    currency: firstValue(data.currency, data.baseCurrency, stockSummary.currency, valuationSummary.currency) as string | undefined,
+    inTransitDeliveries: firstNumber(
+      data.inTransitDeliveries, data.inTransitDeliveryCount, deliverySummary.inTransit,
+      deliverySummary.inTransitCount, deliverySummary.inTransitDeliveries, statusCounts.IN_TRANSIT,
+    ),
+    overdueDeliveries: firstNumber(
+      data.overdueDeliveries, data.overdueDeliveryCount, deliverySummary.overdue,
+      deliverySummary.overdueCount, statusCounts.OVERDUE,
+    ),
+  };
+}
+
+function extractRowsAndMeta(body: unknown): { rows: unknown[]; meta?: Record<string, unknown>; result?: Record<string, unknown> } {
+  const outer = asRecord(body);
+  const data = asRecord(outer?.data);
+  const resultValue = outer?.data ?? body;
+  const result = asRecord(resultValue);
+  const nestedResult = asRecord(result?.data);
+  const rows = Array.isArray(resultValue)
+    ? resultValue
+    : Array.isArray(result?.items)
+      ? result.items
+      : Array.isArray(result?.data)
+        ? result.data
+        : Array.isArray(nestedResult?.items)
+          ? nestedResult.items
+          : Array.isArray(nestedResult?.data)
+            ? nestedResult.data
+        : Array.isArray(result?.products)
+          ? result.products
+          : Array.isArray(result?.warehouses)
+            ? result.warehouses
+            : [];
+  const meta = asRecord(outer?.meta) ?? asRecord(result?.meta) ?? asRecord(data?.meta);
+  return { rows, meta, result };
+}
+
+function reportedCount(body: unknown, pageSize = 100): number | undefined {
+  const { rows, meta, result } = extractRowsAndMeta(body);
+  const total = firstNumber(meta?.totalItems, meta?.total, meta?.totalCount, result?.totalItems, result?.total, result?.count);
+  if (total !== undefined) return total;
+  return rows.length < pageSize ? rows.length : undefined;
+}
+
+async function fetchOpenOrdersCount(): Promise<number | undefined> {
+  const statuses = [
+    { endpoint: '/sales-orders', status: 'DRAFT' },
+    { endpoint: '/sales-orders', status: 'CONFIRMED' },
+    { endpoint: '/sales-orders', status: 'RESERVED' },
+    { endpoint: '/sales-orders', status: 'PARTIALLY_FULFILLED' },
+    { endpoint: '/purchase-orders', status: 'DRAFT' },
+    { endpoint: '/purchase-orders', status: 'SUBMITTED' },
+    { endpoint: '/purchase-orders', status: 'APPROVED' },
+    { endpoint: '/purchase-orders', status: 'PARTIALLY_RECEIVED' },
+  ];
+  const counts = await Promise.all(statuses.map(async ({ endpoint, status }) => {
+    const { data: body } = await api.get(endpoint, { params: { page: 1, pageSize: 1, status } });
+    return reportedCount(body, 1);
+  }));
+  return counts.every((count): count is number => count !== undefined)
+    ? counts.reduce((total, count) => total + count, 0)
+    : undefined;
+}
+
+async function fetchValuationFallback(): Promise<Pick<DashboardMetrics, 'availableQuantity' | 'inventoryValue' | 'currency'>> {
+  const { data: body } = await api.get('/reports/inventory-valuation', { params: { page: 1, pageSize: 1 } });
+  const { result } = extractRowsAndMeta(body);
+  const data = asRecord(result?.data) ?? result ?? {};
+  const summary = asRecord(data.summary) ?? asRecord(data.valuation) ?? asRecord(result?.summary) ?? {};
+  return {
+    availableQuantity: firstValue(
+      data.totalAvailableQuantity, data.availableQuantity, data.totalAvailable,
+      summary.totalAvailableQuantity, summary.availableQuantity, summary.totalAvailable, summary.availableStock,
+    ),
+    inventoryValue: firstValue(data.totalValue, data.totalValuation, data.inventoryValue, summary.totalValue, summary.totalValuation),
+    currency: firstValue(data.currency, summary.currency) as string | undefined,
+  };
+}
+
+function formatCurrency(value: string | number, currency?: string): string {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return String(value);
+  if (currency) {
+    try {
+      return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount);
+    } catch {
+      return `${currency} ${amount.toLocaleString()}`;
+    }
+  }
+  return amount.toLocaleString();
+}
 
 export default function DashboardPage() {
-  const [data, setData] = useState<DashboardData>(mockDashboard);
-  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<DashboardMetrics | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  useEffect(() => {
-    api.get('/dashboard')
-      .then(({ data: res }) => {
-        const d = res.data ?? res;
-        setData({
-          totalProducts: d.totalProducts ?? mockDashboard.totalProducts,
-          totalOrders: d.totalOrders ?? d.totalSalesOrders ?? mockDashboard.totalOrders,
-          totalStock: d.totalStock ?? mockDashboard.totalStock,
-          outOfStock: d.outOfStock ?? d.outOfStockCount ?? mockDashboard.outOfStock,
-          totalCustomers: d.totalCustomers ?? mockDashboard.totalCustomers,
-          inventoryValue: d.inventoryValue ?? d.totalInventoryValue ?? mockDashboard.inventoryValue,
-          lowStockItems: d.lowStockItems ?? d.lowStockCount ?? mockDashboard.lowStockItems,
-          pendingPurchaseOrders: d.pendingPurchaseOrders ?? mockDashboard.pendingPurchaseOrders,
-          pendingSalesOrders: d.pendingSalesOrders ?? mockDashboard.pendingSalesOrders,
-        });
-      })
-      .catch(() => {
-        // Use default mockup data smoothly
-      })
-      .finally(() => setLoading(false));
+  const fetchDashboard = useCallback(async () => {
+    setLoadError('');
+    try {
+      let metrics: DashboardMetrics = {};
+      let dashboardError: unknown;
+      try {
+        const { data: response } = await api.get('/dashboard');
+        metrics = unwrapDashboard(response);
+      } catch (error: unknown) {
+        dashboardError = error;
+      }
+
+      const fallbackTasks: Promise<void>[] = [];
+      if (metrics.totalProducts === undefined) {
+        fallbackTasks.push(
+          api.get('/products', { params: { page: 1, pageSize: 100 } })
+            .then(({ data: body }) => { metrics.totalProducts = reportedCount(body); })
+            .catch((error: unknown) => { throw new Error(`Product count fallback failed: ${error instanceof Error ? error.message : 'request failed'}`); }),
+        );
+      }
+      if (metrics.totalWarehouses === undefined) {
+        fallbackTasks.push(
+          api.get('/warehouses')
+            .then(({ data: body }) => { metrics.totalWarehouses = reportedCount(body); })
+            .catch((error: unknown) => { throw new Error(`Warehouse count fallback failed: ${error instanceof Error ? error.message : 'request failed'}`); }),
+        );
+      }
+      if (metrics.openOrders === undefined) {
+        fallbackTasks.push(
+          fetchOpenOrdersCount()
+            .then((count) => { metrics.openOrders = count; })
+            .catch((error: unknown) => { throw new Error(`Open orders fallback failed: ${error instanceof Error ? error.message : 'request failed'}`); }),
+        );
+      }
+      if (metrics.lowStockCount === undefined) {
+        fallbackTasks.push(
+          api.get('/reports/low-stock', { params: { page: 1, pageSize: 1 } })
+            .then(({ data: body }) => {
+              const { meta, result } = extractRowsAndMeta(body);
+              const report = asRecord(result?.data) ?? result ?? {};
+              const summary = asRecord(report.summary) ?? asRecord(meta) ?? {};
+              metrics.lowStockCount = firstNumber(meta?.totalItems, meta?.total, report.lowStockCount, summary.lowStockCount);
+            })
+            .catch((error: unknown) => { throw new Error(`Low-stock count fallback failed: ${error instanceof Error ? error.message : 'request failed'}`); }),
+        );
+      }
+      if (metrics.availableQuantity === undefined || metrics.inventoryValue === undefined) {
+        fallbackTasks.push(
+          fetchValuationFallback().then((valuation) => {
+            if (metrics.availableQuantity === undefined) metrics.availableQuantity = valuation.availableQuantity;
+            if (metrics.inventoryValue === undefined) metrics.inventoryValue = valuation.inventoryValue;
+            if (metrics.currency === undefined) metrics.currency = valuation.currency;
+          }).catch((error: unknown) => { throw new Error(`Inventory valuation fallback failed: ${error instanceof Error ? error.message : 'request failed'}`); }),
+        );
+      }
+
+      const fallbackResults = await Promise.allSettled(fallbackTasks);
+      const fallbackErrors = fallbackResults
+        .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+        .map((result) => result.reason instanceof Error ? result.reason.message : 'A dashboard metric fallback failed');
+
+      setData(metrics);
+      if (dashboardError) {
+        const message = dashboardError instanceof Error ? dashboardError.message : 'Dashboard summary request failed';
+        setLoadError(fallbackErrors.length > 0 ? `${message}. ${fallbackErrors.join('. ')}` : 'Dashboard summary is unavailable; showing metrics that could be loaded from detail reports.');
+        toast.error(message);
+      } else if (fallbackErrors.length > 0) {
+        setLoadError(fallbackErrors.join('. '));
+        toast.error('Some dashboard metrics could not be loaded.');
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    fetchDashboard();
+  }, [fetchDashboard]);
+
+  const metrics = [
+    { label: 'Products', value: data?.totalProducts, icon: Package, color: '#0f766e', background: '#e0f7f6' },
+    { label: 'Warehouses', value: data?.totalWarehouses, icon: Building2, color: '#0369a1', background: '#e0f2fe' },
+    { label: 'Open Orders', value: data?.openOrders, icon: ClipboardList, color: '#7c3aed', background: '#ede9fe' },
+    { label: 'Low-Stock Locations', value: data?.lowStockCount, icon: AlertTriangle, color: '#b45309', background: '#fef3c7' },
+    { label: 'Available Quantity', value: data?.availableQuantity, icon: Boxes, color: '#047857', background: '#d1fae5' },
+    { label: 'Inventory Value', value: data?.inventoryValue === undefined ? undefined : formatCurrency(data.inventoryValue, data.currency), icon: Wallet, color: '#1d4ed8', background: '#dbeafe' },
+    { label: 'Deliveries In Transit', value: data?.inTransitDeliveries, icon: Truck, color: '#c2410c', background: '#ffedd5' },
+    { label: 'Overdue Deliveries', value: data?.overdueDeliveries, icon: AlertTriangle, color: '#be123c', background: '#ffe4e6' },
+  ];
+
   return (
-    <DashboardLayout>
-      {/* ── Quick View Section ────────────────────────────────────────── */}
-      <div style={{ marginBottom: 20 }}>
-        <h2 style={{ fontSize: 15, fontWeight: 700, color: '#163140', marginBottom: 12 }}>
-          Quick View
-        </h2>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
-          {/* Card 1: Total Products */}
-          <div className="quick-view-card">
-            <div className="quick-view-icon" style={{ background: '#e6f7f2', color: '#10b981' }}>
-              <Package size={22} />
-            </div>
-            <div>
-              <div className="quick-view-value">${data.totalProducts}</div>
-              <div className="quick-view-label">Total Products</div>
-            </div>
-          </div>
-
-          {/* Card 2: Orders */}
-          <div className="quick-view-card">
-            <div className="quick-view-icon" style={{ background: '#e0f7f6', color: '#14b8a6' }}>
-              <Store size={22} />
-            </div>
-            <div>
-              <div className="quick-view-value">{data.totalOrders}</div>
-              <div className="quick-view-label">Orders</div>
-            </div>
-          </div>
-
-          {/* Card 3: Total Sales */}
-          <div className="quick-view-card">
-            <div className="quick-view-icon" style={{ background: '#e6f7ed', color: '#22c55e' }}>
-              <TrendingUp size={22} />
-            </div>
-            <div>
-              <div className="quick-view-value">${data.totalStock}</div>
-              <div className="quick-view-label">Total Sales</div>
-            </div>
-          </div>
-
-          {/* Card 4: Out of Stock (peach card) */}
-          <div className="quick-view-card card-peach">
-            <div className="quick-view-icon" style={{ background: '#fde4de', color: '#f06a55' }}>
-              <AlertCircle size={22} />
-            </div>
-            <div>
-              <div className="quick-view-value">{data.outOfStock}</div>
-              <div className="quick-view-label">Out of Stock</div>
-            </div>
-          </div>
+    <DashboardLayout title="Dashboard">
+      <div className="page-header">
+        <div>
+          <h1 className="page-title">Inventory Dashboard</h1>
+          <p className="page-subtitle">Current organization inventory, orders, and delivery status</p>
         </div>
+        <button type="button" className="btn-secondary" onClick={() => { setLoading(true); fetchDashboard(); }} disabled={loading}>
+          <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
       </div>
 
-      {/* ── Main Dashboard 2-Column Grid ─────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 16 }}>
-        {/* Left Column (No of users + Inventory Values + Expense vs Profit) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Row 1: Users & Inventory Values side by side */}
-          <div style={{ display: 'grid', gridTemplateColumns: '190px 1fr', gap: 16 }}>
-            {/* No of users */}
-            <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: '#163140' }}>No of users</span>
-                <MoreVertical size={15} color="#94a3b8" style={{ cursor: 'pointer' }} />
-              </div>
-
-              <div style={{
-                width: 44, height: 44, borderRadius: 10,
-                background: '#e0f2fe', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                margin: '12px 0 8px',
-              }}>
-                <Users size={22} color="#0284c7" />
-              </div>
-
-              <div>
-                <div style={{ fontSize: 24, fontWeight: 800, color: '#163140', lineHeight: 1.2 }}>
-                  582 K
-                </div>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                  Total Customers
-                </div>
-              </div>
-            </div>
-
-            {/* Inventory Values Donut */}
-            <div className="card">
-              <h3 style={{ fontSize: 13, fontWeight: 700, color: '#163140', marginBottom: 6 }}>
-                Inventory Values
-              </h3>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-around', height: 140 }}>
-                <div style={{ width: 140, height: 140, position: 'relative' }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={pieData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={36}
-                        outerRadius={58}
-                        startAngle={90}
-                        endAngle={-270}
-                        dataKey="value"
-                        paddingAngle={2}
-                      >
-                        {pieData.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                    </PieChart>
-                  </ResponsiveContainer>
-                  {/* Overlay labels */}
-                  <div style={{
-                    position: 'absolute', top: '24%', right: '18%',
-                    fontSize: 10, fontWeight: 700, color: '#fff',
-                  }}>
-                    30%
-                  </div>
-                  <div style={{
-                    position: 'absolute', bottom: '26%', left: '22%',
-                    fontSize: 11, fontWeight: 700, color: '#fff',
-                  }}>
-                    70%
-                  </div>
-                </div>
-
-                {/* Legend */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{ width: 14, height: 14, borderRadius: 3, background: '#88afc2' }} />
-                    <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>Sales units</span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{ width: 14, height: 14, borderRadius: 3, background: '#21495e' }} />
-                    <span style={{ fontSize: 12, color: '#64748b', fontWeight: 500 }}>Total units</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Row 2: Expense vs Profit Area Chart */}
-          <div className="card" style={{ position: 'relative' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-              <h3 style={{ fontSize: 13, fontWeight: 700, color: '#163140' }}>
-                Expense vs Profit
-              </h3>
-              <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
-                Last 6 months
-              </span>
-            </div>
-
-            {/* Float Markers matching reference screenshot */}
-            <div style={{ position: 'relative', width: '100%', height: 210 }}>
-              {/* Loss label */}
-              <div style={{
-                position: 'absolute', top: '18%', left: '50%',
-                background: '#eb6a56', color: '#fff', fontSize: 10, fontWeight: 700,
-                padding: '2px 8px', borderRadius: 4, zIndex: 10,
-                boxShadow: '0 2px 6px rgba(235, 106, 86, 0.4)',
-              }}>
-                Loss (-$230)
-              </div>
-              {/* Gain label */}
-              <div style={{
-                position: 'absolute', top: '8%', left: '68%',
-                background: '#10b981', color: '#fff', fontSize: 10, fontWeight: 700,
-                padding: '2px 8px', borderRadius: 4, zIndex: 10,
-                boxShadow: '0 2px 6px rgba(16, 185, 129, 0.4)',
-              }}>
-                Gain (+$540)
-              </div>
-
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={expenseProfitData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="colorExpense" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.0} />
-                    </linearGradient>
-                    <linearGradient id="colorProfit" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#10b981" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#edf2f7" />
-                  <XAxis
-                    dataKey="month"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 11, fill: '#94a3b8' }}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fontSize: 10, fill: '#94a3b8' }}
-                    tickFormatter={(val) => `${val}%`}
-                    ticks={[0, 20, 40, 60, 80]}
-                  />
-                  <Tooltip
-                    contentStyle={{ borderRadius: 8, fontSize: 12, border: '1px solid #e2e8f0' }}
-                    formatter={(val: any) => [`${val}%`, '']}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="expense"
-                    stroke="#eb6a56"
-                    strokeWidth={2}
-                    fillOpacity={1}
-                    fill="url(#colorExpense)"
-                    dot={{ r: 3, fill: '#eb6a56' }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="profit"
-                    stroke="#10b981"
-                    strokeWidth={2}
-                    fillOpacity={1}
-                    fill="url(#colorProfit)"
-                    dot={{ r: 3, fill: '#10b981' }}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+      {loadError && (
+        <div className="card" role="alert" style={{ color: '#b91c1c', marginBottom: 16 }}>
+          {loadError}. Use Refresh to try again.
         </div>
+      )}
 
-        {/* Right Column: Top 10 Stores by sales */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-          <h3 style={{ fontSize: 13, fontWeight: 700, color: '#163140', marginBottom: 16 }}>
-            Top 10 Stores by sales
-          </h3>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 13, flex: 1, justifyContent: 'space-around' }}>
-            {topStoresList.map((store) => (
-              <div key={store.name} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                {/* Store Name */}
-                <div style={{
-                  fontSize: 11.5,
-                  color: '#475569',
-                  fontWeight: 500,
-                  width: 95,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  flexShrink: 0,
-                }}>
-                  {store.name}
-                </div>
-
-                {/* Progress bar track */}
-                <div style={{
-                  flex: 1,
-                  height: 9,
-                  background: '#dce6ec',
-                  borderRadius: 6,
-                  overflow: 'hidden',
-                }}>
-                  <div style={{
-                    width: `${store.pct}%`,
-                    height: '100%',
-                    background: '#21495e',
-                    borderRadius: 6,
-                    transition: 'width 0.4s ease',
-                  }} />
-                </div>
-
-                {/* Percentage */}
-                <div style={{
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  color: '#163140',
-                  width: 32,
-                  textAlign: 'right',
-                  flexShrink: 0,
-                }}>
-                  {store.pct}%
-                </div>
-              </div>
-            ))}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 16 }}>
+        {metrics.map(({ label, value, icon: Icon, color, background }) => (
+          <div className="quick-view-card" key={label} aria-busy={loading}>
+            <div className="quick-view-icon" style={{ background, color }}>
+              <Icon size={22} />
+            </div>
+            <div>
+              <div className="quick-view-value">{loading ? '…' : value === undefined || value === null ? '—' : typeof value === 'number' ? value.toLocaleString() : value}</div>
+              <div className="quick-view-label">{label}</div>
+            </div>
           </div>
-        </div>
+        ))}
       </div>
     </DashboardLayout>
   );

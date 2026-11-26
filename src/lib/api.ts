@@ -11,7 +11,7 @@ const api: AxiosInstance = axios.create({
 // ── Request interceptor: attach access token ──────────────────────────────────
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = localStorage.getItem('accessToken');
-  if (token && config.headers) {
+  if (token && config.headers && !config.url?.includes('/auth/login')) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -33,7 +33,18 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const original = error.config as AxiosRequestConfig & { _retry?: boolean };
-    if (error.response?.status === 401 && !original._retry) {
+    if (!original) return Promise.reject(error);
+
+    const isLoginRequest = original.url?.includes('/auth/login');
+    if (error.response?.status === 401 && !original._retry && !isLoginRequest) {
+      const refreshToken = localStorage.getItem('refreshToken');
+      if (!refreshToken) {
+        localStorage.removeItem('accessToken');
+        localStorage.removeItem('currentUser');
+        window.location.href = '/login';
+        return Promise.reject(error);
+      }
+
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
@@ -44,12 +55,18 @@ api.interceptors.response.use(
       }
       original._retry = true;
       isRefreshing = true;
-      const refreshToken = localStorage.getItem('refreshToken');
       try {
         const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
-        const newAccess: string = data.data?.accessToken ?? data.accessToken;
+        const result = data.data ?? data;
+        const tokens = result.tokens ?? result;
+        const newAccess: string | undefined = tokens.accessToken;
+        const newRefresh: string | undefined = tokens.refreshToken;
+        if (!newAccess || !newRefresh) {
+          throw new Error('The server did not return a new authentication token pair.');
+        }
+
         localStorage.setItem('accessToken', newAccess);
-        if (data.data?.refreshToken) localStorage.setItem('refreshToken', data.data.refreshToken);
+        localStorage.setItem('refreshToken', newRefresh);
         processQueue(null, newAccess);
         if (original.headers) (original.headers as Record<string, string>).Authorization = `Bearer ${newAccess}`;
         return api(original);
@@ -57,6 +74,7 @@ api.interceptors.response.use(
         processQueue(err, null);
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
+        localStorage.removeItem('currentUser');
         window.location.href = '/login';
         return Promise.reject(err);
       } finally {

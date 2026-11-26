@@ -13,6 +13,7 @@ import PurchaseOrdersPage from './pages/PurchaseOrdersPage';
 import GoodsReceiptsPage from './pages/GoodsReceiptsPage';
 import SalesOrdersPage from './pages/SalesOrdersPage';
 import InventoryBalancesPage from './pages/InventoryBalancesPage';
+import StockCountsPage from './pages/StockCountsPage';
 import InventoryMovementsPage from './pages/InventoryMovementsPage';
 import ReceiveStockPage from './pages/ReceiveStockPage';
 import InventoryAdjustmentsPage from './pages/InventoryAdjustmentsPage';
@@ -47,6 +48,7 @@ export default function App() {
         <Route path="/goods-receipts" element={<GoodsReceiptsPage />} />
         <Route path="/sales-orders" element={<SalesOrdersPage />} />
         <Route path="/inventory/balances" element={<InventoryBalancesPage />} />
+        <Route path="/inventory/stock-counts" element={<StockCountsPage />} />
         <Route path="/inventory/movements" element={<InventoryMovementsPage />} />
         <Route path="/inventory/receive" element={<ReceiveStockPage />} />
         <Route path="/inventory/adjustments" element={<InventoryAdjustmentsPage />} />
